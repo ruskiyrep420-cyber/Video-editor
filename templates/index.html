@@ -1,0 +1,74 @@
+
+<!DOCTYPE html>
+<html lang="hy">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Davs Redaktor</title>
+  <style>
+    body {
+      margin: 0;
+      padding: 25px 15px;
+      background: #101114;
+      color: white;
+      font-family: Arial, sans-serif;
+    }
+    .box {
+      max-width: 500px;
+      margin: 30px auto;
+      padding: 24px;
+      background: #202127;
+      border-radius: 16px;
+    }
+    h1 { text-align: center; color: #35d0a0; }
+    label { display: block; margin-top: 20px; }
+    input, select, button {
+      box-sizing: border-box;
+      width: 100%;
+      margin-top: 9px;
+      padding: 13px;
+      border-radius: 9px;
+      border: 1px solid #444;
+      background: #303139;
+      color: white;
+      font-size: 16px;
+    }
+    button {
+      margin-top: 25px;
+      background: #20b889;
+      border: 0;
+      color: #071510;
+      font-weight: bold;
+    }
+  </style>
+</head>
+<body>
+  <div class="box">
+    <h1>Davs Redaktor</h1>
+    <p>Վերբեռնիր տեսանյութը և երաժշտությունը։</p>
+
+    <form action="/process" method="POST" enctype="multipart/form-data">
+      <label>Ընտրիր տեսանյութը</label>
+      <input type="file" name="video" accept="video/*" required>
+
+      <label>Ընտրիր երաժշտությունը (ըստ ցանկության)</label>
+      <input type="file" name="music" accept="audio/*">
+
+      <label>Տեսանյութի որակը</label>
+      <select name="resolution">
+        <option value="1080">Full HD 1080p</option>
+        <option value="720">HD 720p</option>
+        <option value="480">480p</option>
+      </select>
+
+      <label>Ֆիլտր</label>
+      <select name="filter">
+        <option value="none">Առանց ֆիլտրի</option>
+        <option value="gray">Սև ու սպիտակ</option>
+      </select>
+
+      <button type="submit">Սկսել մշակումը</button>
+    </form>
+  </div>
+</body>
+</html>
