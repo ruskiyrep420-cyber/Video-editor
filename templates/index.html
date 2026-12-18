@@ -2,73 +2,98 @@
 <!DOCTYPE html>
 <html lang="hy">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Davs Redaktor</title>
-  <style>
-    body {
-      margin: 0;
-      padding: 25px 15px;
-      background: #101114;
-      color: white;
-      font-family: Arial, sans-serif;
-    }
-    .box {
-      max-width: 500px;
-      margin: 30px auto;
-      padding: 24px;
-      background: #202127;
-      border-radius: 16px;
-    }
-    h1 { text-align: center; color: #35d0a0; }
-    label { display: block; margin-top: 20px; }
-    input, select, button {
-      box-sizing: border-box;
-      width: 100%;
-      margin-top: 9px;
-      padding: 13px;
-      border-radius: 9px;
-      border: 1px solid #444;
-      background: #303139;
-      color: white;
-      font-size: 16px;
-    }
-    button {
-      margin-top: 25px;
-      background: #20b889;
-      border: 0;
-      color: #071510;
-      font-weight: bold;
-    }
-  </style>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Davs Redaktor</title>
+<style>
+body{margin:0;padding:20px;background:#101114;color:white;font-family:Arial}
+.box{max-width:500px;margin:25px auto;padding:22px;background:#202127;border-radius:16px}
+h1{text-align:center;color:#35d0a0}
+label{display:block;margin-top:20px}
+input,select,button{box-sizing:border-box;width:100%;margin-top:9px;padding:14px;border-radius:9px;border:1px solid #444;background:#303139;color:white;font-size:16px}
+button{background:#20b889;color:#071510;font-weight:bold;border:0;margin-top:25px}
+#status{margin-top:20px;white-space:pre-wrap;color:#35d0a0}
+</style>
 </head>
 <body>
-  <div class="box">
-    <h1>Davs Redaktor</h1>
-    <p>Վերբեռնիր տեսանյութը և երաժշտությունը։</p>
+<div class="box">
+<h1>Davs Redaktor</h1>
+<p>Ընտրիր տեսանյութը և երաժշտությունը։</p>
 
-    <form action="/process" method="POST" enctype="multipart/form-data">
-      <label>Ընտրիր տեսանյութը</label>
-      <input type="file" name="video" accept="video/*" required>
+<form id="editorForm">
+<label>Տեսանյութ</label>
+<input type="file" id="video" name="video" accept="video/mp4,video/*" required>
 
-      <label>Ընտրիր երաժշտությունը (ըստ ցանկության)</label>
-      <input type="file" name="music" accept="audio/*">
+<label>Երաժշտություն (ըստ ցանկության)</label>
+<input type="file" id="music" name="music" accept="audio/*">
 
-      <label>Տեսանյութի որակը</label>
-      <select name="resolution">
-        <option value="1080">Full HD 1080p</option>
-        <option value="720">HD 720p</option>
-        <option value="480">480p</option>
-      </select>
+<label>Որակ</label>
+<select name="resolution">
+<option value="480">480p</option>
+<option value="720">720p</option>
+<option value="1080">1080p</option>
+</select>
 
-      <label>Ֆիլտր</label>
-      <select name="filter">
-        <option value="none">Առանց ֆիլտրի</option>
-        <option value="gray">Սև ու սպիտակ</option>
-      </select>
+<label>Ֆիլտր</label>
+<select name="filter">
+<option value="none">Առանց ֆիլտրի</option>
+<option value="cinematic">Cinematic</option>
+<option value="warm">Warm</option>
+<option value="cold">Cold</option>
+<option value="bw">Սև ու սպիտակ</option>
+<option value="sepia">Sepia</option>
+<option value="vivid">Vivid</option>
+</select>
 
-      <button type="submit">Սկսել մշակումը</button>
-    </form>
-  </div>
+<button id="start" type="submit">Սկսել մշակումը</button>
+<div id="status"></div>
+</form>
+</div>
+
+<script>
+const form=document.getElementById("editorForm");
+const statusBox=document.getElementById("status");
+const button=document.getElementById("start");
+
+form.addEventListener("submit",async function(e){
+e.preventDefault();
+
+const video=document.getElementById("video").files[0];
+if(!video){statusBox.textContent="Ընտրիր տեսանյութ։";return;}
+
+statusBox.textContent="Տեսանյութը ուղարկվում է սերվերին։ Խնդրում եմ սպասել...";
+button.disabled=true;
+button.textContent="Մշակվում է...";
+
+try{
+const data=new FormData(form);
+const response=await fetch("/process",{method:"POST",body:data});
+
+if(!response.ok){
+const error=await response.text();
+throw new Error(error);
+}
+
+const blob=await response.blob();
+if(blob.size===0)throw new Error("Սերվերը դատարկ ֆայլ է վերադարձրել։");
+
+const url=URL.createObjectURL(blob);
+const a=document.createElement("a");
+a.href=url;
+a.download="Davs_Redaktor.mp4";
+document.body.appendChild(a);
+a.click();
+a.remove();
+URL.revokeObjectURL(url);
+
+statusBox.textContent="Պատրաստ է։ Տեսանյութը ներբեռնվում է։";
+}catch(error){
+statusBox.textContent="Սխալ՝ "+error.message;
+}finally{
+button.disabled=false;
+button.textContent="Սկսել մշակումը";
+}
+});
+</script>
 </body>
 </html>
