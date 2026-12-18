@@ -6,24 +6,25 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Davs Redaktor</title>
 <style>
-*{box-sizing:border-box}
-body{margin:0;padding:20px;background:#101114;color:white;font-family:Arial}
-.box{max-width:500px;margin:25px auto;padding:22px;background:#202127;border-radius:16px}
-h1{text-align:center;color:#35d0a0}
-label{display:block;margin-top:20px}
-input,select,button{width:100%;margin-top:9px;padding:14px;border-radius:9px;border:1px solid #444;background:#303139;color:white;font-size:16px}
-button{background:#20b889;color:#071510;font-weight:bold;border:0;margin-top:25px}
+body{margin:0;background:#101114;color:white;font-family:Arial;padding:20px}
+main{max-width:500px;margin:auto}
+h1{color:#35d0a0;text-align:center}
+.box{background:#202126;padding:18px;border-radius:15px;margin-top:15px}
+label{display:block;margin:15px 0 8px}
+input,select,button{width:100%;padding:14px;border-radius:9px;border:0;box-sizing:border-box;font-size:16px}
+input,select{background:#303138;color:white}
+button{background:#35d0a0;color:#101114;font-weight:bold;margin-top:20px}
 button:disabled{opacity:.5}
-#status{margin-top:20px;white-space:pre-wrap;overflow-wrap:anywhere;color:#35d0a0}
+#status{margin-top:18px;text-align:center;overflow-wrap:anywhere}
+progress{width:100%;height:15px;margin-top:15px}
 </style>
 </head>
 <body>
-<div class="box">
+<main>
 <h1>Davs Redaktor</h1>
-<p>Ընտրիր տեսանյութը և երաժշտությունը։</p>
-
-<form id="editorForm" action="/process" method="POST" enctype="multipart/form-data">
-<label>Տեսանյութ</label>
+<div class="box">
+<form id="editorForm">
+<label>Ընտրիր տեսանյութը</label>
 <input type="file" name="video" accept="video/*" required>
 
 <label>Երաժշտություն (ըստ ցանկության)</label>
@@ -33,7 +34,7 @@ button:disabled{opacity:.5}
 <select name="resolution">
 <option value="480">480p</option>
 <option value="720">720p</option>
-<option value="1080">1080p</option>
+<option value="1080" selected>1080p</option>
 </select>
 
 <label>Ֆիլտր</label>
@@ -48,87 +49,73 @@ button:disabled{opacity:.5}
 </select>
 
 <button id="start" type="submit">Սկսել մշակումը</button>
+<progress id="progress" value="0" max="100" hidden></progress>
 <div id="status"></div>
 </form>
 </div>
+</main>
 
 <script>
-const form=document.getElementById("editorForm");
-const statusBox=document.getElementById("status");
-const button=document.getElementById("start");
+const form=document.getElementById('editorForm');
+const button=document.getElementById('start');
+const status=document.getElementById('status');
+const progress=document.getElementById('progress');
 
-form.addEventListener("submit",function(event){
-event.preventDefault();
+form.addEventListener('submit',function(e){
+e.preventDefault();
 
-if(!form.querySelector('[name="video"]').files.length){
-statusBox.textContent="Ընտրիր տեսանյութ։";
-return;
-}
-
-button.disabled=true;
-button.textContent="Ուղարկվում է...";
-statusBox.textContent="Տեսանյութը ուղարկվում է սերվերին։ Խնդրում եմ սպասել։";
+const video=form.elements.video.files[0];
+if(!video){status.textContent='Ընտրիր տեսանյութը';return;}
 
 const data=new FormData(form);
 const xhr=new XMLHttpRequest();
 
-xhr.open("POST","/process");
-xhr.responseType="blob";
+button.disabled=true;
+button.textContent='Վերբեռնում է...';
+progress.hidden=false;
+progress.value=0;
+status.textContent='Պատրաստվում է...';
+
+xhr.open('POST','/process',true);
+xhr.responseType='blob';
 xhr.timeout=1800000;
 
 xhr.upload.onprogress=function(e){
 if(e.lengthComputable){
-const percent=Math.round(e.loaded/e.total*100);
-statusBox.textContent="Տեսանյութի ուղարկում՝ "+percent+"%";
+progress.value=(e.loaded/e.total)*100;
+status.textContent='Վերբեռնում՝ '+Math.round(progress.value)+'%';
+if(progress.value>=100)status.textContent='Տեսանյութը մշակվում է...';
 }
 };
 
 xhr.onload=function(){
-if(xhr.status>=200 && xhr.status<300){
-const blob=xhr.response;
-if(!blob || blob.size===0){
-statusBox.textContent="Սերվերը դատարկ ֆայլ է վերադարձրել։";
-}else{
-const url=URL.createObjectURL(blob);
-const a=document.createElement("a");
+if(xhr.status===200){
+const url=URL.createObjectURL(xhr.response);
+const a=document.createElement('a');
 a.href=url;
-a.download="Davs_Redaktor.mp4";
+a.download='Davs_Redaktor.mp4';
 document.body.appendChild(a);
 a.click();
 a.remove();
 setTimeout(()=>URL.revokeObjectURL(url),60000);
-statusBox.textContent="Պատրաստ է։ Ներբեռնումը սկսվեց։";
-}
+status.textContent='Պատրաստ է։ Ներբեռնումը սկսվեց։';
 }else{
-const reader=new FileReader();
-reader.onload=function(){
-statusBox.textContent="Սերվերի սխալ ("+xhr.status+"):\n"+reader.result;
-};
-reader.readAsText(blob);
+xhr.response.text().then(t=>status.textContent='Սխալ։ '+t.slice(0,500));
 }
 button.disabled=false;
-button.textContent="Սկսել մշակումը";
+button.textContent='Սկսել մշակումը';
 };
 
 xhr.onerror=function(){
-statusBox.textContent="Կապի սխալ։ Չհաջողվեց միանալ սերվերին։";
+status.textContent='Կապի սխալ։ Փորձիր կրկին։';
 button.disabled=false;
-button.textContent="Սկսել մշակումը";
+button.textContent='Սկսել մշակումը';
 };
-
 xhr.ontimeout=function(){
-statusBox.textContent="Ժամանակը սպառվեց։ Փորձիր ավելի կարճ տեսանյութ։";
+status.textContent='Ժամանակը լրացավ։';
 button.disabled=false;
-button.textContent="Սկսել մշակումը";
+button.textContent='Սկսել մշակումը';
 };
-
-xhr.onloadend=function(){
-if(button.disabled){
-button.disabled=false;
-button.textContent="Սկսել մշակումը";
-}
-};
-
 xhr.send(data);
 });
 </script>
