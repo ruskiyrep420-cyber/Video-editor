@@ -6,13 +6,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Davs Redaktor</title>
 <style>
+*{box-sizing:border-box}
 body{margin:0;padding:20px;background:#101114;color:white;font-family:Arial}
 .box{max-width:500px;margin:25px auto;padding:22px;background:#202127;border-radius:16px}
 h1{text-align:center;color:#35d0a0}
 label{display:block;margin-top:20px}
-input,select,button{box-sizing:border-box;width:100%;margin-top:9px;padding:14px;border-radius:9px;border:1px solid #444;background:#303139;color:white;font-size:16px}
+input,select,button{width:100%;margin-top:9px;padding:14px;border-radius:9px;border:1px solid #444;background:#303139;color:white;font-size:16px}
 button{background:#20b889;color:#071510;font-weight:bold;border:0;margin-top:25px}
-#status{margin-top:20px;white-space:pre-wrap;color:#35d0a0}
+button:disabled{opacity:.5}
+#status{margin-top:20px;white-space:pre-wrap;overflow-wrap:anywhere;color:#35d0a0}
 </style>
 </head>
 <body>
@@ -20,12 +22,12 @@ button{background:#20b889;color:#071510;font-weight:bold;border:0;margin-top:25p
 <h1>Davs Redaktor</h1>
 <p>Ընտրիր տեսանյութը և երաժշտությունը։</p>
 
-<form id="editorForm">
+<form id="editorForm" action="/process" method="POST" enctype="multipart/form-data">
 <label>Տեսանյութ</label>
-<input type="file" id="video" name="video" accept="video/mp4,video/*" required>
+<input type="file" name="video" accept="video/*" required>
 
 <label>Երաժշտություն (ըստ ցանկության)</label>
-<input type="file" id="music" name="music" accept="audio/*">
+<input type="file" name="music" accept="audio/*">
 
 <label>Որակ</label>
 <select name="resolution">
@@ -55,28 +57,38 @@ const form=document.getElementById("editorForm");
 const statusBox=document.getElementById("status");
 const button=document.getElementById("start");
 
-form.addEventListener("submit",async function(e){
-e.preventDefault();
+form.addEventListener("submit",function(event){
+event.preventDefault();
 
-const video=document.getElementById("video").files[0];
-if(!video){statusBox.textContent="Ընտրիր տեսանյութ։";return;}
-
-statusBox.textContent="Տեսանյութը ուղարկվում է սերվերին։ Խնդրում եմ սպասել...";
-button.disabled=true;
-button.textContent="Մշակվում է...";
-
-try{
-const data=new FormData(form);
-const response=await fetch("/process",{method:"POST",body:data});
-
-if(!response.ok){
-const error=await response.text();
-throw new Error(error);
+if(!form.querySelector('[name="video"]').files.length){
+statusBox.textContent="Ընտրիր տեսանյութ։";
+return;
 }
 
-const blob=await response.blob();
-if(blob.size===0)throw new Error("Սերվերը դատարկ ֆայլ է վերադարձրել։");
+button.disabled=true;
+button.textContent="Ուղարկվում է...";
+statusBox.textContent="Տեսանյութը ուղարկվում է սերվերին։ Խնդրում եմ սպասել։";
 
+const data=new FormData(form);
+const xhr=new XMLHttpRequest();
+
+xhr.open("POST","/process");
+xhr.responseType="blob";
+xhr.timeout=1800000;
+
+xhr.upload.onprogress=function(e){
+if(e.lengthComputable){
+const percent=Math.round(e.loaded/e.total*100);
+statusBox.textContent="Տեսանյութի ուղարկում՝ "+percent+"%";
+}
+};
+
+xhr.onload=function(){
+if(xhr.status>=200 && xhr.status<300){
+const blob=xhr.response;
+if(!blob || blob.size===0){
+statusBox.textContent="Սերվերը դատարկ ֆայլ է վերադարձրել։";
+}else{
 const url=URL.createObjectURL(blob);
 const a=document.createElement("a");
 a.href=url;
@@ -84,15 +96,40 @@ a.download="Davs_Redaktor.mp4";
 document.body.appendChild(a);
 a.click();
 a.remove();
-URL.revokeObjectURL(url);
+setTimeout(()=>URL.revokeObjectURL(url),60000);
+statusBox.textContent="Պատրաստ է։ Ներբեռնումը սկսվեց։";
+}
+}else{
+const reader=new FileReader();
+reader.onload=function(){
+statusBox.textContent="Սերվերի սխալ ("+xhr.status+"):\n"+reader.result;
+};
+reader.readAsText(blob);
+}
+button.disabled=false;
+button.textContent="Սկսել մշակումը";
+};
 
-statusBox.textContent="Պատրաստ է։ Տեսանյութը ներբեռնվում է։";
-}catch(error){
-statusBox.textContent="Սխալ՝ "+error.message;
-}finally{
+xhr.onerror=function(){
+statusBox.textContent="Կապի սխալ։ Չհաջողվեց միանալ սերվերին։";
+button.disabled=false;
+button.textContent="Սկսել մշակումը";
+};
+
+xhr.ontimeout=function(){
+statusBox.textContent="Ժամանակը սպառվեց։ Փորձիր ավելի կարճ տեսանյութ։";
+button.disabled=false;
+button.textContent="Սկսել մշակումը";
+};
+
+xhr.onloadend=function(){
+if(button.disabled){
 button.disabled=false;
 button.textContent="Սկսել մշակումը";
 }
+};
+
+xhr.send(data);
 });
 </script>
 </body>
