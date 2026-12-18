@@ -7,7 +7,7 @@ import shutil
 from pathlib import Path
 from html import escape
 
-from flask import Flask, request, send_file, after_this_request
+from flask import Flask, request, send_file, after_this_request, render_template
 
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 800 * 1024 * 1024
@@ -31,60 +31,20 @@ def error_page(message):
     return f"""
     <!doctype html>
     <html lang="hy">
+    <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <body style="background:#101114;color:white;font-family:Arial;padding:25px">
     <h2 style="color:#ff7777">Մշակման սխալ</h2>
     <p>{escape(str(message))}</p>
     <a href="/" style="color:#35d0a0">Վերադառնալ</a>
-    </body></html>
+    </body>
+    </html>
     """
 
 
 @app.get("/")
 def index():
-    return """
-    <!doctype html>
-    <html lang="hy">
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Davs Redaktor</title>
-    <style>
-    body{margin:0;padding:25px 15px;background:#101114;color:white;font-family:Arial}
-    .box{max-width:500px;margin:30px auto;padding:24px;background:#202127;border-radius:16px}
-    h1{text-align:center;color:#35d0a0}
-    label{display:block;margin-top:20px}
-    input,select,button{box-sizing:border-box;width:100%;margin-top:9px;padding:13px;border-radius:9px;border:1px solid #444;background:#303139;color:white;font-size:16px}
-    button{margin-top:25px;background:#20b889;border:0;color:#071510;font-weight:bold}
-    </style>
-    <div class="box">
-    <h1>Davs Redaktor</h1>
-    <p>Վերբեռնիր տեսանյութը և երաժշտությունը։</p>
-    <form action="/process" method="POST" enctype="multipart/form-data">
-    <label>Ընտրիր տեսանյութը</label>
-    <input type="file" name="video" accept="video/*" required>
-    <label>Երաժշտություն (ըստ ցանկության)</label>
-    <input type="file" name="music" accept="audio/*">
-    <label>Տեսանյութի որակը</label>
-    <select name="resolution">
-    <option value="1080">Full HD 1080p</option>
-    <option value="720">HD 720p</option>
-    <option value="480">480p</option>
-    </select>
-    <label>Ֆիլտր</label>
-    <select name="filter">
-    <option value="none">Առանց ֆիլտրի</option>
-    <option value="cinematic">Cinematic</option>
-    <option value="warm">Warm</option>
-    <option value="cold">Cold</option>
-    <option value="bw">Սև ու սպիտակ</option>
-    <option value="sepia">Sepia</option>
-    <option value="vivid">Vivid</option>
-    </select>
-    <button type="submit">Սկսել մշակումը</button>
-    </form>
-    </div>
-    </html>
-    """
+    return render_template("index.html")
 
 
 @app.post("/process")
@@ -143,6 +103,7 @@ def process():
         ]
 
         app.logger.info("Starting FFmpeg processing")
+
         result = subprocess.run(
             cmd,
             capture_output=True,
@@ -159,6 +120,7 @@ def process():
             return response
 
         app.logger.info("PROCESSING SUCCESS")
+
         return send_file(
             output,
             as_attachment=True,
@@ -182,4 +144,7 @@ def health():
 
 
 if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", "10000")))
+    app.run(
+        host="0.0.0.0",
+        port=int(os.environ.get("PORT", "10000"))
+    )
