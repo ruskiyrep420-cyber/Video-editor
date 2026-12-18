@@ -34,7 +34,7 @@ def run(cmd):
         cmd, capture_output=True, text=True, timeout=1800
     )
     if result.returncode != 0:
-        raise RuntimeError((result.stderr or "FFmpeg error")[-2000:])
+        raise RuntimeError((result.stderr or "FFmpeg error")[-2500:])
     return result
 
 
@@ -54,6 +54,7 @@ def process():
             raise RuntimeError("Ընտրիր տեսանյութ։")
 
         source = job / "input.mp4"
+        joined = job / "joined.mp4"
         output = job / "Davs_Auto_Montage.mp4"
         video.save(source)
 
@@ -67,93 +68,129 @@ def process():
         info = json.loads(probe.stdout)
         duration = float(info["format"]["duration"])
 
-        if duration < 1:
-            raise RuntimeError("Տեսանյութը չափազանց կարճ է։")
+        if duration < 2:
+            raise RuntimeError("Տեսանյութը շատ կարճ է։")
 
         has_audio = any(
             s.get("codec_type") == "audio"
             for s in info.get("streams", [])
         )
 
-        resolution = request.form.get("resolution", "480")
+        # Օգտագործում է կայքում ընտրված որակը
+        resolution = request.form.get("resolution", "1080")
+
         sizes = {
             "480": "854:480",
             "720": "1280:720",
             "1080": "1920:1080"
         }
-        scale = sizes.get(resolution, "854:480")
+
+        if resolution not in sizes:
+            resolution = "1080"
+
+        scale = sizes[resolution]
 
         filter_name = request.form.get("filter", "none")
         selected_filter = FILTERS.get(filter_name, "null")
 
-        # Երեք փուլ՝ 25% / 50% / 25%
-        sections = [
+        # Սկիզբ՝ 3 վրկ, մեջտեղ՝ 6 վրկ, վերջ՝ 3 վրկ
+        phases = [
             (0, duration * 0.25, 3),
             (duration * 0.25, duration * 0.75, 6),
-            (duration * 0.75, duration, 3),
+            (duration * 0.75, duration, 3)
         ]
 
-        clips = []
-        for section_start, section_end, interval in sections:
-            pos = section_start
-            while pos < section_end:
-                length = min(interval, section_end - pos)
-                clips.append((pos, length))
-                pos += length
+        segments = []
 
-        # Խառնում ենք հատվածների հերթականությունը
-        random.shuffle(clips)
+        for phase_start, phase_end, interval in phases:
+            pos = phase_start
 
-        concat_file = job / "clips.txt"
-        clip_files = []
+            while pos < phase_end - 0.001:
+                end = min(pos + interval, phase_end)
+                segments.append((pos, end))
+                pos = end
 
-        for i, (start, length) in enumerate(clips):
-            clip = job / f"clip_{i:04d}.mp4"
+        # Խառնում ենք հատվածները յուրաքանչյուր փուլի ներսում
+        phase_groups = []
+        offset = 0
 
-            cmd = [
-                "ffmpeg", "-y",
-                "-ss", str(start),
-                "-i", str(source),
-                "-t", str(length),
-                "-map", "0:v:0",
-            ]
+        for phase_start, phase_end, interval in phases:
+            count = sum(
+                1 for start, end in segments
+                if start >= phase_start - 0.001
+                and end <= phase_end + 0.001
+            )
 
-            if has_audio:
-                cmd += ["-map", "0:a:0?"]
+            indexes = list(range(offset, offset + count))
+            random.shuffle(indexes)
+            phase_groups.extend(indexes)
+            offset += count
 
-            cmd += [
-                "-vf",
-                f"scale={scale}:force_original_aspect_ratio=decrease,"
-                f"pad={scale}:(ow-iw)/2:(oh-ih)/2,"
-                f"{selected_filter},fps=30,format=yuv420p",
-                "-c:v", "libx264",
-                "-preset", "ultrafast",
-                "-crf", "25",
-                "-threads", "1",
-            ]
+        cut_points = [end for start, end in segments[:-1]]
 
-            if has_audio:
-                cmd += ["-c:a", "aac", "-b:a", "128k"]
-            else:
-                cmd += ["-an"]
+        pattern = str(job / "part_%04d.mp4")
 
-            cmd += ["-avoid_negative_ts", "make_zero", str(clip)]
+        # Բաժանում և մշակում մեկ FFmpeg գործընթացով
+        cmd = [
+            "ffmpeg", "-y",
+            "-i", str(source),
+            "-map", "0:v:0"
+        ]
 
-            run(cmd)
-            clip_files.append(clip)
+        if has_audio:
+            cmd += ["-map", "0:a:0?"]
+
+        cmd += [
+            "-vf",
+            f"scale={scale}:force_original_aspect_ratio=decrease,"
+            f"pad={scale}:(ow-iw)/2:(oh-ih)/2,"
+            f"{selected_filter},fps=30,format=yuv420p",
+            "-c:v", "libx264",
+            "-preset", "ultrafast",
+            "-crf", "23",
+            "-threads", "1",
+            "-force_key_frames",
+            ",".join(str(t) for t in cut_points),
+        ]
+
+        if has_audio:
+            cmd += ["-c:a", "aac", "-b:a", "128k"]
+        else:
+            cmd += ["-an"]
+
+        cmd += [
+            "-f", "segment",
+            "-segment_times", ",".join(str(t) for t in cut_points),
+            "-segment_time_delta", "0.05",
+            "-reset_timestamps", "1",
+            pattern
+        ]
+
+        run(cmd)
+
+        part_files = sorted(job.glob("part_*.mp4"))
+
+        if len(part_files) != len(segments):
+            raise RuntimeError(
+                f"Հատվածների քանակը չի համընկնում։ "
+                f"Սպասվում էր {len(segments)}, ստացվեց {len(part_files)}։"
+            )
+
+        concat_file = job / "concat.txt"
 
         with open(concat_file, "w", encoding="utf-8") as f:
-            for clip in clip_files:
-                safe_path = str(clip).replace("'", "'\\''")
+            for index in phase_groups:
+                part = part_files[index]
+                safe_path = str(part).replace("'", "'\\''")
                 f.write(f"file '{safe_path}'\n")
-
-        joined = job / "joined.mp4"
 
         run([
             "ffmpeg", "-y",
-            "-f", "concat", "-safe", "0",
+            "-f", "concat",
+            "-safe", "0",
             "-i", str(concat_file),
             "-c", "copy",
+            "-movflags", "+faststart",
             str(joined)
         ])
 
@@ -163,7 +200,7 @@ def process():
             music_path = job / "music"
             music.save(music_path)
 
-            cmd = [
+            run([
                 "ffmpeg", "-y",
                 "-i", str(joined),
                 "-stream_loop", "-1",
@@ -172,12 +209,11 @@ def process():
                 "-map", "1:a:0",
                 "-c:v", "copy",
                 "-c:a", "aac",
-                "-b:a", "160k",
+                "-b:a", "128k",
                 "-shortest",
                 "-movflags", "+faststart",
                 str(output)
-            ]
-            run(cmd)
+            ])
         else:
             shutil.copy2(joined, output)
 
