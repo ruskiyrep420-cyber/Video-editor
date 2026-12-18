@@ -29,19 +29,13 @@ FILTERS = {
 }
 
 
-def error_page(message):
-    return f"""
-    <!doctype html>
-    <html lang="hy">
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <body style="background:#101114;color:white;font-family:Arial;padding:25px">
-    <h2>Մշակման սխալ</h2>
-    <p>{escape(str(message))}</p>
-    <a href="/" style="color:#35d0a0">Վերադառնալ</a>
-    </body>
-    </html>
-    """
+def run(cmd):
+    result = subprocess.run(
+        cmd, capture_output=True, text=True, timeout=1800
+    )
+    if result.returncode != 0:
+        raise RuntimeError((result.stderr or "FFmpeg error")[-2000:])
+    return result
 
 
 @app.get("/")
@@ -57,43 +51,30 @@ def process():
     try:
         video = request.files.get("video")
         if not video or not video.filename:
-            return error_page("Ընտրիր տեսանյութ։"), 400
+            raise RuntimeError("Ընտրիր տեսանյութ։")
 
-        source = job / "input_video"
-        output = job / "Davs_Redaktor.mp4"
+        source = job / "input.mp4"
+        output = job / "Davs_Auto_Montage.mp4"
+        joined = job / "joined.mp4"
         video.save(source)
 
-        probe = subprocess.run(
-            [
-                "ffprobe", "-v", "quiet",
-                "-print_format", "json",
-                "-show_format", "-show_streams",
-                str(source)
-            ],
-            capture_output=True, text=True, check=True
-        )
+        probe = run([
+            "ffprobe", "-v", "quiet",
+            "-print_format", "json",
+            "-show_format", "-show_streams",
+            str(source)
+        ])
 
         info = json.loads(probe.stdout)
         duration = float(info["format"]["duration"])
+
+        if duration < 2:
+            raise RuntimeError("Տեսանյութը շատ կարճ է։")
+
         has_audio = any(
             s.get("codec_type") == "audio"
             for s in info.get("streams", [])
         )
-
-        if duration < 1:
-            raise RuntimeError("Տեսանյութը չափազանց կարճ է։")
-
-        # Ավտոմատ կադրերի ընտրություն և հերթականության փոփոխություն
-        count = min(6, max(1, int(duration / 3)))
-        clip_length = min(3.5, duration / count)
-
-        clips = []
-        for i in range(count):
-            max_start = max(0, duration - clip_length)
-            start = random.uniform(0, max_start) if max_start > 0 else 0
-            clips.append((start, clip_length))
-
-        random.shuffle(clips)
 
         resolution = request.form.get("resolution", "480")
         sizes = {
@@ -106,74 +87,97 @@ def process():
         filter_name = request.form.get("filter", "none")
         selected_filter = FILTERS.get(filter_name, "null")
 
-        filters = []
-        for i, (start, length) in enumerate(clips):
-            filters.append(
-                f"[0:v]trim=start={start}:duration={length},"
-                f"setpts=PTS-STARTPTS,"
-                f"scale={scale}:force_original_aspect_ratio=decrease,"
-                f"pad={scale}:(ow-iw)/2:(oh-ih)/2,"
-                f"{selected_filter},fps=30,format=yuv420p[v{i}]"
-            )
+        # Ընտրում ենք տարբեր հատվածներ
+        count = min(5, max(2, int(duration / 2)))
+        clip_length = min(2.5, duration / count)
+
+        max_start = max(0, duration - clip_length)
+        starts = []
+
+        for i in range(count):
+            start = random.uniform(0, max_start) if max_start else 0
+            starts.append(start)
+
+        # Խառնում ենք հատվածների հերթականությունը
+        random.shuffle(starts)
+
+        clip_files = []
+
+        # Յուրաքանչյուր հատված առանձին ենք մշակում
+        for i, start in enumerate(starts):
+            clip = job / f"clip_{i:02d}.mp4"
+
+            cmd = [
+                "ffmpeg", "-y",
+                "-ss", str(start),
+                "-i", str(source),
+                "-t", str(clip_length),
+                "-map", "0:v:0",
+            ]
 
             if has_audio:
-                filters.append(
-                    f"[0:a]atrim=start={start}:duration={length},"
-                    f"asetpts=PTS-STARTPTS[a{i}]"
-                )
+                cmd += ["-map", "0:a:0?"]
 
-        if has_audio:
-            inputs = "".join(
-                f"[v{i}][a{i}]" for i in range(count)
-            )
-            filters.append(
-                f"{inputs}concat=n={count}:v=1:a=1[vout][aout]"
-            )
-        else:
-            inputs = "".join(f"[v{i}]" for i in range(count))
-            filters.append(
-                f"{inputs}concat=n={count}:v=1:a=0[vout]"
-            )
+            cmd += [
+                "-vf",
+                f"scale={scale}:force_original_aspect_ratio=decrease,"
+                f"pad={scale}:(ow-iw)/2:(oh-ih)/2,"
+                f"{selected_filter},fps=30,format=yuv420p",
+                "-c:v", "libx264",
+                "-preset", "ultrafast",
+                "-crf", "25",
+                "-threads", "1",
+            ]
 
-        cmd = ["ffmpeg", "-y", "-i", str(source)]
+            if has_audio:
+                cmd += ["-c:a", "aac", "-b:a", "128k"]
+            else:
+                cmd += ["-an"]
 
+            cmd += ["-avoid_negative_ts", "make_zero", str(clip)]
+
+            run(cmd)
+            clip_files.append(clip)
+
+        # Միացնում ենք պատրաստի հատվածները
+        concat_file = job / "clips.txt"
+
+        with open(concat_file, "w", encoding="utf-8") as f:
+            for clip in clip_files:
+                safe_path = str(clip).replace("'", "'\\''")
+                f.write(f"file '{safe_path}'\n")
+
+        run([
+            "ffmpeg", "-y",
+            "-f", "concat", "-safe", "0",
+            "-i", str(concat_file),
+            "-c", "copy",
+            str(joined)
+        ])
+
+        # Եթե երաժշտություն կա, ավելացնում ենք այն
         music = request.files.get("music")
-        use_music = music and music.filename
 
-        if use_music:
+        if music and music.filename:
             music_path = job / "music"
             music.save(music_path)
-            cmd += ["-stream_loop", "-1", "-i", str(music_path)]
 
-        cmd += [
-            "-filter_complex", ";".join(filters),
-            "-map", "[vout]"
-        ]
-
-        if use_music:
-            cmd += ["-map", "1:a:0", "-shortest"]
-        elif has_audio:
-            cmd += ["-map", "[aout]"]
+            run([
+                "ffmpeg", "-y",
+                "-i", str(joined),
+                "-stream_loop", "-1",
+                "-i", str(music_path),
+                "-map", "0:v:0",
+                "-map", "1:a:0",
+                "-c:v", "copy",
+                "-c:a", "aac",
+                "-b:a", "160k",
+                "-shortest",
+                "-movflags", "+faststart",
+                str(output)
+            ])
         else:
-            cmd += ["-an"]
-
-        cmd += [
-            "-c:v", "libx264",
-            "-preset", "ultrafast",
-            "-crf", "23",
-            "-threads", "1",
-            "-c:a", "aac",
-            "-b:a", "160k",
-            "-movflags", "+faststart",
-            str(output)
-        ]
-
-        result = subprocess.run(
-            cmd, capture_output=True, text=True, timeout=1800
-        )
-
-        if result.returncode != 0 or not output.exists():
-            raise RuntimeError((result.stderr or "FFmpeg error")[-2000:])
+            shutil.copy2(joined, output)
 
         @after_this_request
         def cleanup(response):
@@ -189,12 +193,15 @@ def process():
 
     except subprocess.TimeoutExpired:
         shutil.rmtree(job, ignore_errors=True)
-        return error_page("Մշակումը շատ երկար տևեց։"), 408
+        return "Մշակումը շատ երկար տևեց։", 408
 
     except Exception as exc:
         app.logger.exception("PROCESSING FAILED")
         shutil.rmtree(job, ignore_errors=True)
-        return error_page(exc), 500
+        return (
+            f"<h3>Մշակման սխալ</h3><p>{escape(str(exc))}</p>",
+            500
+        )
 
 
 @app.get("/health")
