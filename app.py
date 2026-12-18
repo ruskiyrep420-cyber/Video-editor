@@ -55,7 +55,6 @@ def process():
 
         source = job / "input.mp4"
         output = job / "Davs_Auto_Montage.mp4"
-        joined = job / "joined.mp4"
         video.save(source)
 
         probe = run([
@@ -68,8 +67,8 @@ def process():
         info = json.loads(probe.stdout)
         duration = float(info["format"]["duration"])
 
-        if duration < 2:
-            raise RuntimeError("Տեսանյութը շատ կարճ է։")
+        if duration < 1:
+            raise RuntimeError("Տեսանյութը չափազանց կարճ է։")
 
         has_audio = any(
             s.get("codec_type") == "audio"
@@ -87,31 +86,35 @@ def process():
         filter_name = request.form.get("filter", "none")
         selected_filter = FILTERS.get(filter_name, "null")
 
-        # Ընտրում ենք տարբեր հատվածներ
-        count = min(5, max(2, int(duration / 2)))
-        clip_length = min(2.5, duration / count)
+        # Երեք փուլ՝ 25% / 50% / 25%
+        sections = [
+            (0, duration * 0.25, 3),
+            (duration * 0.25, duration * 0.75, 6),
+            (duration * 0.75, duration, 3),
+        ]
 
-        max_start = max(0, duration - clip_length)
-        starts = []
-
-        for i in range(count):
-            start = random.uniform(0, max_start) if max_start else 0
-            starts.append(start)
+        clips = []
+        for section_start, section_end, interval in sections:
+            pos = section_start
+            while pos < section_end:
+                length = min(interval, section_end - pos)
+                clips.append((pos, length))
+                pos += length
 
         # Խառնում ենք հատվածների հերթականությունը
-        random.shuffle(starts)
+        random.shuffle(clips)
 
+        concat_file = job / "clips.txt"
         clip_files = []
 
-        # Յուրաքանչյուր հատված առանձին ենք մշակում
-        for i, start in enumerate(starts):
-            clip = job / f"clip_{i:02d}.mp4"
+        for i, (start, length) in enumerate(clips):
+            clip = job / f"clip_{i:04d}.mp4"
 
             cmd = [
                 "ffmpeg", "-y",
                 "-ss", str(start),
                 "-i", str(source),
-                "-t", str(clip_length),
+                "-t", str(length),
                 "-map", "0:v:0",
             ]
 
@@ -139,13 +142,12 @@ def process():
             run(cmd)
             clip_files.append(clip)
 
-        # Միացնում ենք պատրաստի հատվածները
-        concat_file = job / "clips.txt"
-
         with open(concat_file, "w", encoding="utf-8") as f:
             for clip in clip_files:
                 safe_path = str(clip).replace("'", "'\\''")
                 f.write(f"file '{safe_path}'\n")
+
+        joined = job / "joined.mp4"
 
         run([
             "ffmpeg", "-y",
@@ -155,14 +157,13 @@ def process():
             str(joined)
         ])
 
-        # Եթե երաժշտություն կա, ավելացնում ենք այն
         music = request.files.get("music")
 
         if music and music.filename:
             music_path = job / "music"
             music.save(music_path)
 
-            run([
+            cmd = [
                 "ffmpeg", "-y",
                 "-i", str(joined),
                 "-stream_loop", "-1",
@@ -175,7 +176,8 @@ def process():
                 "-shortest",
                 "-movflags", "+faststart",
                 str(output)
-            ])
+            ]
+            run(cmd)
         else:
             shutil.copy2(joined, output)
 
